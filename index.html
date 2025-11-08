@@ -1,69 +1,401 @@
 <!DOCTYPE html>
-<html>
+<html lang="ja">
 <head>
-  <title>MediaPipe Z座標取得</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>スマホ加速度センサ表示＆CSV記録</title>
   <style>
     body {
-      font-size: 24px;
-      text-align: center;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+                   "Noto Sans JP", sans-serif;
+      margin: 0;
+      padding: 16px;
+      background: #f5f5f5;
+      color: #222;
     }
-    video, canvas {
-      width: 640px;
-      height: 480px;
-      transform: scaleX(-1);
+    h1 {
+      font-size: 20px;
+      margin-bottom: 8px;
+    }
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.06);
+    }
+    .buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    button {
+      padding: 8px 12px;
+      font-size: 14px;
+      border-radius: 999px;
+      border: 1px solid #ccc;
+      background: #fafafa;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    label {
+      font-size: 14px;
+      display: block;
+      margin-bottom: 4px;
+    }
+    input[type="number"] {
+      width: 120px;
+      padding: 6px;
+      font-size: 14px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      padding: 4px 6px;
+      border-bottom: 1px solid #eee;
+      text-align: right;
+    }
+    th {
+      text-align: center;
+      background: #fafafa;
+      position: sticky;
+      top: 0;
+    }
+    .status {
+      font-size: 13px;
+      color: #555;
+      margin-top: 4px;
+      white-space: pre-line;
+    }
+    .highlight {
+      font-weight: bold;
+      color: #0077cc;
     }
   </style>
 </head>
 <body>
-  <h1>鼻先と顎のZ座標</h1>
-  <video id="video" autoplay playsinline muted></video>
-  <canvas id="canvas"></canvas>
-  <p id="zOutput">読み取り中...</p>
+  <h1>スマホ加速度センサ表示＆CSV記録</h1>
 
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <div class="card">
+    <p style="font-size: 13px; line-height: 1.4;">
+      ①「センサ許可」ボタンを押して、ブラウザに動きの利用を許可します。<br>
+      ② 記録間隔（何秒ごとに記録するか）を入力します。<br>
+      ③ 「記録開始」でCSV用のデータ記録を開始、「記録停止」で終了します。<br>
+      ④ 「CSVダウンロード」で記録したデータを保存できます。
+    </p>
+  </div>
+
+  <div class="card">
+    <label for="intervalInput">
+      記録間隔（秒）<br>
+      <span style="font-size: 12px; color:#666;">例：0.1 = 0.1秒ごと、1 = 1秒ごと</span>
+    </label>
+    <input id="intervalInput" type="number" min="0.01" step="0.1" value="0.5">
+    <div class="buttons">
+      <button id="btnPermission">① センサ許可</button>
+      <button id="btnStart" disabled>② 記録開始</button>
+      <button id="btnStop" disabled>③ 記録停止</button>
+      <button id="btnDownload" disabled>④ CSVダウンロード</button>
+    </div>
+    <div id="status" class="status"></div>
+  </div>
+
+  <div class="card">
+    <div class="status">
+      <span class="highlight">現在のセンサ値（最新）</span><br>
+      <span id="currentTime">time: -</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th colspan="3">acc (m/s²) ※重力なし</th>
+        </tr>
+        <tr>
+          <th>X</th><th>Y</th><th>Z</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td id="accX">-</td>
+          <td id="accY">-</td>
+          <td id="accZ">-</td>
+        </tr>
+      </tbody>
+    </table>
+    <br>
+    <table>
+      <thead>
+        <tr>
+          <th colspan="3">accG (m/s²) ※重力あり</th>
+        </tr>
+        <tr>
+          <th>X</th><th>Y</th><th>Z</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td id="accGX">-</td>
+          <td id="accGY">-</td>
+          <td id="accGZ">-</td>
+        </tr>
+      </tbody>
+    </table>
+    <br>
+    <table>
+      <thead>
+        <tr>
+          <th colspan="3">回転 (deg/s)</th>
+        </tr>
+        <tr>
+          <th>α</th><th>β</th><th>γ</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td id="rotA">-</td>
+          <td id="rotB">-</td>
+          <td id="rotC">-</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 
   <script>
-    const videoElement = document.getElementById('video');
-    const canvasElement = document.getElementById('canvas');
-    const canvasCtx = canvasElement.getContext('2d');
-    const zOutput = document.getElementById('zOutput');
+    // ============================
+    //  変数の準備
+    // ============================
+    let lastMotionEvent = null;   // 最新のdevicemotionイベント
+    let logTimerId = null;        // setIntervalのID（記録タイマー）
+    let logging = false;          // 記録中フラグ
+    let logLines = [];            // CSVの行を配列で持つ
+    let startTimePerf = null;     // 記録開始時のperformance.now()
 
-    const faceMesh = new FaceMesh({
-      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+    const statusEl = document.getElementById('status');
+    const intervalInput = document.getElementById('intervalInput');
+
+    const btnPermission = document.getElementById('btnPermission');
+    const btnStart = document.getElementById('btnStart');
+    const btnStop = document.getElementById('btnStop');
+    const btnDownload = document.getElementById('btnDownload');
+
+    // 表示用の要素
+    const currentTimeEl = document.getElementById('currentTime');
+    const accXEl = document.getElementById('accX');
+    const accYEl = document.getElementById('accY');
+    const accZEl = document.getElementById('accZ');
+
+    const accGXEl = document.getElementById('accGX');
+    const accGYEl = document.getElementById('accGY');
+    const accGZEl = document.getElementById('accGZ');
+
+    const rotAEl = document.getElementById('rotA');
+    const rotBEl = document.getElementById('rotB');
+    const rotCEl = document.getElementById('rotC');
+
+    // 数値を「小数第2位まで」に整える関数
+    function fmt(v) {
+      if (v === null || v === undefined || Number.isNaN(v)) return '-';
+      return v.toFixed(2);
+    }
+
+    // ============================
+    //  センサ許可ボタン
+    // ============================
+    btnPermission.addEventListener('click', async () => {
+      // iOS（Safariなど）では明示的な許可が必要な場合がある
+      if (typeof DeviceMotionEvent !== 'undefined' &&
+          typeof DeviceMotionEvent.requestPermission === 'function') {
+        try {
+          const res = await DeviceMotionEvent.requestPermission();
+          if (res === 'granted') {
+            startSensor();
+          } else {
+            alert('センサ利用が許可されませんでした。設定を確認してください。');
+          }
+        } catch (e) {
+          console.error(e);
+          alert('センサ利用許可の取得中にエラーが発生しました。');
+        }
+      } else {
+        // AndroidやPCなど、requestPermissionが不要な場合
+        startSensor();
+      }
     });
 
-    faceMesh.setOptions({
-      maxNumFaces: 1,
-      refineLandmarks: true,
-      minDetectionConfidence: 0.5,
-      minTrackingConfidence: 0.5
-    });
-
-    faceMesh.onResults((results) => {
-      canvasCtx.save();
-      canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
-      canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
-
-      if (results.multiFaceLandmarks.length > 0) {
-        const landmarks = results.multiFaceLandmarks[0];
-        const noseTipZ = landmarks[1].z.toFixed(5);  // 鼻先
-        const chinZ = landmarks[152].z.toFixed(5);   // 顎
-
-        zOutput.textContent = `鼻先のZ座標: ${noseTipZ}、顎のZ座標: ${chinZ}`;
+    // ============================
+    //  センサの監視開始
+    // ============================
+    function startSensor() {
+      if (window.DeviceMotionEvent === undefined) {
+        alert('この端末 / ブラウザでは DeviceMotion が利用できません。');
+        return;
       }
 
-      canvasCtx.restore();
+      window.addEventListener('devicemotion', handleDeviceMotion);
+      statusEl.textContent =
+        'センサ利用が許可されました。\n最新の加速度・回転が下に表示されます。';
+      btnStart.disabled = false;
+      btnPermission.disabled = true;
+    }
+
+    // ============================
+    //  devicemotionイベント処理
+    // ============================
+    function handleDeviceMotion(ev) {
+      lastMotionEvent = ev;
+
+      const now = new Date();
+      currentTimeEl.textContent = 'time: ' + now.toISOString();
+
+      const acc = ev.acceleration || {};
+      const accG = ev.accelerationIncludingGravity || {};
+      const rot = ev.rotationRate || {};
+
+      accXEl.textContent = fmt(acc.x);
+      accYEl.textContent = fmt(acc.y);
+      accZEl.textContent = fmt(acc.z);
+
+      accGXEl.textContent = fmt(accG.x);
+      accGYEl.textContent = fmt(accG.y);
+      accGZEl.textContent = fmt(accG.z);
+
+      rotAEl.textContent = fmt(rot.alpha);
+      rotBEl.textContent = fmt(rot.beta);
+      rotCEl.textContent = fmt(rot.gamma);
+    }
+
+    // ============================
+    //  記録開始
+    // ============================
+    btnStart.addEventListener('click', () => {
+      if (!lastMotionEvent) {
+        alert('まだセンサデータが届いていません。少し端末を動かしてからもう一度試してください。');
+        return;
+      }
+
+      const intervalSec = parseFloat(intervalInput.value);
+      if (!(intervalSec > 0)) {
+        alert('記録間隔（秒）を正しく入力してください。');
+        return;
+      }
+
+      const intervalMs = intervalSec * 1000;
+
+      // すでに動いていたら一度止める
+      if (logTimerId !== null) {
+        clearInterval(logTimerId);
+        logTimerId = null;
+      }
+
+      // ヘッダ行を用意（列の意味がわかるように）
+      logLines = [];
+      logLines.push([
+        'time_iso',      // 記録時刻（ISO形式）
+        'elapsed_ms',    // 記録開始からの経過時間（ミリ秒）
+        'acc_x', 'acc_y', 'acc_z',                 // 重力なし加速度
+        'accG_x', 'accG_y', 'accG_z',              // 重力あり加速度
+        'rot_alpha', 'rot_beta', 'rot_gamma',      // 回転
+        'interval_ms'    // 設定した記録間隔（常に同じ値）
+      ].join(','));
+
+      startTimePerf = performance.now();
+      logging = true;
+
+      // intervalMsごとに最新のセンサ値を1行ずつ記録
+      logTimerId = setInterval(() => {
+        if (!lastMotionEvent) return;
+
+        const now = new Date();
+        const elapsedMs = performance.now() - startTimePerf;
+
+        const acc = lastMotionEvent.acceleration || {};
+        const accG = lastMotionEvent.accelerationIncludingGravity || {};
+        const rot = lastMotionEvent.rotationRate || {};
+
+        const line = [
+          now.toISOString(),
+          elapsedMs.toFixed(1),
+          (acc.x ?? '').toString(),
+          (acc.y ?? '').toString(),
+          (acc.z ?? '').toString(),
+          (accG.x ?? '').toString(),
+          (accG.y ?? '').toString(),
+          (accG.z ?? '').toString(),
+          (rot.alpha ?? '').toString(),
+          (rot.beta ?? '').toString(),
+          (rot.gamma ?? '').toString(),
+          intervalMs.toString()
+        ].join(',');
+
+        logLines.push(line);
+      }, intervalMs);
+
+      statusEl.textContent =
+        `記録中です。（${intervalSec}秒ごとに1行記録）\n` +
+        '「記録停止」で止めてから「CSVダウンロード」で保存できます。';
+
+      btnStart.disabled = true;
+      btnStop.disabled = false;
+      btnDownload.disabled = false;
     });
 
-    const camera = new Camera(videoElement, {
-      onFrame: async () => {
-        await faceMesh.send({ image: videoElement });
-      },
-      width: 640,
-      height: 480
+    // ============================
+    //  記録停止
+    // ============================
+    btnStop.addEventListener('click', () => {
+      if (logTimerId !== null) {
+        clearInterval(logTimerId);
+        logTimerId = null;
+      }
+      logging = false;
+
+      statusEl.textContent =
+        '記録を停止しました。\n「CSVダウンロード」で保存できます。';
+
+      btnStart.disabled = false;
+      btnStop.disabled = true;
+      // btnDownload は、記録したデータが残っているのでそのまま有効
     });
-    camera.start();
+
+    // ============================
+    //  CSVダウンロード
+    // ============================
+    btnDownload.addEventListener('click', () => {
+      if (!logLines || logLines.length <= 1) {
+        alert('記録されたデータがありません。先に「記録開始」→「記録停止」を行ってください。');
+        return;
+      }
+
+      const csvContent = logLines.join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+
+      // ファイル名に日付を入れる
+      const now = new Date();
+      const fname =
+        'sensor_log_' +
+        now.toISOString().replace(/[:]/g, '-').slice(0,19) +
+        '.csv';
+
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      statusEl.textContent =
+        'CSVファイルをダウンロードしました。\n' +
+        'Excelなどで開くと、各列の値を確認できます。';
+    });
   </script>
 </body>
 </html>
